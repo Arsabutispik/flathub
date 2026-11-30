@@ -1,0 +1,99 @@
+app-id: chat.stoat.StoatDesktop
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+  - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm22
+command: stoat-desktop
+separate-locales: false
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Voice/video calls
+  - --socket=pulseaudio
+  # Webcams for video calls
+  - --device=all
+  # Screen-share audio on Wayland
+  - --filesystem=xdg-run/pipewire-0:ro
+  # Saving attachments without a dialog
+  - --filesystem=xdg-download
+  # Tray icon
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Idle inhibit during calls
+  - --talk-name=org.freedesktop.ScreenSaver
+  # Use the host's cursor theme
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+  - --env=ELECTRON_TRASH=gio
+
+build-options:
+  append-path: '/usr/lib/sdk/node24/bin:/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin'
+  env:
+    CARGO_HOME: /run/build/stoat-desktop/cargo
+    CARGO_NET_OFFLINE: 'true'
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
+    ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    ELECTRON_FORCE_IS_VERSIONED_INSTALLATION: '1'
+    ELECTRON_ZIP_DIR: /run/build/stoat-desktop/flatpak-node/cache/electron
+    pnpm_config_minimum_release_age: '0'
+    pnpm_config_store_dir: /run/build/stoat-desktop/flatpak-node/pnpm-store
+
+modules:
+  - name: stoat-desktop
+    buildsystem: simple
+    build-commands:
+      - pnpm install --offline --frozen-lockfile --trust-lockfile
+      - cd node_modules/node-pipewire && npm run build-native -- --release
+      - test -f node_modules/node-pipewire/dist/binding/napi-v6/index.node
+      - pnpm package
+
+      - mkdir -p ${FLATPAK_DEST}/stoat-desktop
+      - cp -r out/Stoat-linux-*/. ${FLATPAK_DEST}/stoat-desktop/
+      - install -Dm755 stoat-desktop.sh ${FLATPAK_DEST}/bin/stoat-desktop
+
+      - install -Dm644 chat.stoat.StoatDesktop.desktop -t ${FLATPAK_DEST}/share/applications/
+      - install -Dm644 chat.stoat.StoatDesktop.metainfo.xml -t ${FLATPAK_DEST}/share/metainfo/
+      - install -Dm644 assets/desktop/icon.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - |
+        for s in 16 32 64 128 256 512; do
+          install -Dm644 assets/desktop/hicolor/${s}x${s}.png \
+            ${FLATPAK_DEST}/share/icons/hicolor/${s}x${s}/apps/${FLATPAK_ID}.png
+        done
+      - install -Dm644 LICENSE -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/
+    sources:
+      - type: git
+        url: https://github.com/stoatchat/for-desktop.git
+        tag: v1.6.0
+        commit: 86ab98ac1c6d07f43aa284b2aeb2180456ee061b
+        x-checker-data:
+          type: git
+          tag-pattern: ^v([\d.]+)$
+      # Brand asset
+      - type: git
+        url: https://github.com/stoatchat/assets.git
+        commit: 1e7f9990c29315f3f55acb7a420dabb6b4db1d9d
+        dest: assets
+      # pnpm itself
+      - type: archive
+        url: https://registry.npmjs.org/pnpm/-/pnpm-11.17.0.tgz
+        sha256: 644eb5079654e87dae59a07e62d7f098162b9ce58f06077328b5ddefca1c8541
+        dest: pnpm-dist
+      - type: script
+        dest: .bin
+        dest-filename: pnpm
+        commands:
+          - exec node /run/build/stoat-desktop/pnpm-dist/bin/pnpm.cjs "$@"
+      - generated-sources.json
+      - cargo-sources.json
+      - type: script
+        dest-filename: stoat-desktop.sh
+        commands:
+          - exec zypak-wrapper /app/stoat-desktop/stoat-desktop "$@"
+    build-options:
+      prepend-path: /run/build/stoat-desktop/.bin
